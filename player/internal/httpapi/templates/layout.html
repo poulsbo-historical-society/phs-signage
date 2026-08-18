@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{ .Title }} · {{ .PlayerName }}</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:,">
+</head>
+<body class="{{ if eq .Section "simple" }}simple{{ end }}">
+{{ if ne .Section "simple" }}
+<header class="masthead">
+  <div class="masthead-inner">
+    <h1 class="wordmark">{{ .PlayerName }}<span>PHS Signage Player</span></h1>
+    <nav class="sections">
+      <a href="/admin"{{ if eq .Section "dashboard" }} aria-current="page"{{ end }}>Overview</a>
+      <a href="/admin/programs"{{ if eq .Section "programs" }} aria-current="page"{{ end }}>Programs</a>
+      <a href="/admin/media"{{ if eq .Section "media" }} aria-current="page"{{ end }}>Media</a>
+      <a href="/admin/diagnostics"{{ if eq .Section "diagnostics" }} aria-current="page"{{ end }}>Diagnostics</a>
+      <a href="/simple">Simple Mode</a>
+    </nav>
+  </div>
+</header>
+{{ end }}
+
+<main{{ if eq .Section "simple" }} class="simple-shell"{{ end }}>
+  {{ if .Notice }}<div class="message notice" role="status">{{ .Notice }}</div>{{ end }}
+  {{ if .Error }}<div class="message error" role="alert">{{ .Error }}</div>{{ end }}
+  {{ block "content" . }}{{ end }}
+</main>
+
+{{ if ne .Section "simple" }}
+<footer class="colophon">
+  Player <code>{{ .PlayerID }}</code> · <a href="/api/v1/status">local API</a>
+</footer>
+{{ end }}
+
+<script src="/static/confirm.js" defer></script>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+/dist/
+/run/
+*.db
+*.db-shm
+*.db-wal

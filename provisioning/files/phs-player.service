@@ -1,0 +1,51 @@
+[Unit]
+Description=PHS Signage Player
+Documentation=https://github.com/phs/phs-signage
+# The player must come up without any network at all (P-002), so it is
+# deliberately not ordered after network-online.target.
+After=local-fs.target systemd-tmpfiles-setup.service
+Wants=local-fs.target
+
+[Service]
+Type=simple
+User=phs-player
+Group=phs-player
+# Needed for mpv to open the DRM/KMS device and the audio hardware.
+SupplementaryGroups=video render audio
+
+ExecStart=/usr/local/bin/phs-player -config /etc/phs-player/config.json
+Environment=HOME=/var/lib/phs-player
+Environment=XDG_RUNTIME_DIR=/run/phs-player
+
+# P-009: always come back, no matter how the process died, and never give up.
+Restart=always
+RestartSec=3s
+StartLimitIntervalSec=0
+
+# Give mpv time to release the display on a clean stop, then take it down.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=20s
+
+RuntimeDirectory=phs-player
+RuntimeDirectoryMode=0755
+StateDirectory=phs-player
+StateDirectoryMode=0755
+ConfigurationDirectory=phs-player
+
+# Hardening. Kept deliberately mild: mpv needs the GPU and the framebuffer,
+# and tightening further has broken playback on Pi OS in the past.
+NoNewPrivileges=no
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=phs-player
+
+[Install]
+WantedBy=multi-user.target

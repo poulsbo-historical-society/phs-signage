@@ -1,0 +1,54 @@
+{{ define "content" }}
+{{ $v := .Data }}
+<h1>Programs</h1>
+<p class="lede">A program is an ordered list of media that plays on this display.</p>
+
+<div class="actions" style="margin-bottom:1.25rem">
+  <a class="button primary" href="/admin/programs/new">New program</a>
+</div>
+
+{{ if $v.Rows }}
+<section class="panel">
+  <table>
+    <thead>
+      <tr><th>Program</th><th class="numeric">Items</th><th>Repeats</th><th>Simple Mode</th><th>Updated</th><th></th></tr>
+    </thead>
+    <tbody>
+    {{ range $v.Rows }}
+      <tr {{ if .IsActive }}class="current"{{ end }}>
+        <td>
+          <div class="name-cell">
+            <a href="/admin/programs/{{ .Program.ID }}">{{ .Program.Name }}</a>
+            {{ if .Problems }}
+              <small style="color:var(--bad)">{{ len .Problems }} problem{{ if ne (len .Problems) 1 }}s{{ end }}: {{ index .Problems 0 }}</small>
+            {{ end }}
+          </div>
+        </td>
+        <td class="numeric">{{ len .Program.Items }}</td>
+        <td>{{ if .Program.Loop }}Yes{{ else }}No{{ end }}</td>
+        <td>{{ if .Program.OperatorVisible }}<span class="tag accent">Approved</span>{{ else }}<span class="tag">Hidden</span>{{ end }}</td>
+        <td>{{ localTime .Program.UpdatedAt }}</td>
+        <td class="numeric">
+          <div class="actions" style="justify-content:flex-end">
+            {{ if .IsActive }}
+              <span class="tag accent">On the display</span>
+            {{ else }}
+              <form class="inline-form" method="post" action="/admin/programs/{{ .Program.ID }}/activate">
+                <button type="submit" {{ if .Problems }}class="danger" title="This program has problems and may not start"{{ end }}>Put on display</button>
+              </form>
+              <form class="inline-form" method="post" action="/admin/programs/{{ .Program.ID }}/delete"
+                    data-confirm="Delete the program {{ .Program.Name }}? The media files are not deleted.">
+                <button type="submit" class="quiet">Delete</button>
+              </form>
+            {{ end }}
+          </div>
+        </td>
+      </tr>
+    {{ end }}
+    </tbody>
+  </table>
+</section>
+{{ else }}
+<div class="empty">No programs yet. Create one to choose what this display shows.</div>
+{{ end }}
+{{ end }}

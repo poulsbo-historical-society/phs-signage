@@ -1,0 +1,13 @@
+# The player itself logs to the systemd journal, which is rotated by
+# journald. This covers the boot-time provisioning log and anything an
+# operator redirects into the log directory.
+/var/log/phs-player/*.log {
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su phs-player phs-player
+}

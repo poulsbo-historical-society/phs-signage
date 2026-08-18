@@ -1,0 +1,113 @@
+{{ define "content" }}
+{{ $v := .Data }}
+<h1>{{ if $v.IsNew }}New program{{ else }}{{ $v.Program.Name }}{{ end }}</h1>
+<p class="lede">Items play in order from top to bottom.</p>
+
+{{ if $v.Problems }}
+<div class="message error" role="alert">
+  <strong>This program cannot play as it stands.</strong>
+  <ul class="issues">{{ range $v.Problems }}<li>{{ . }}</li>{{ end }}</ul>
+</div>
+{{ end }}
+
+{{ if not $v.Assets }}
+<div class="message warn">
+  There is no media on this player yet. <a href="/admin/media">Upload some media</a> first.
+</div>
+{{ end }}
+
+<form method="post" action="/admin/programs/save">
+  <input type="hidden" name="id" value="{{ $v.Program.ID }}">
+
+  <section class="panel">
+    <div class="field">
+      <label for="name">Program name</label>
+      <input type="text" id="name" name="name" required maxlength="120"
+             value="{{ $v.Program.Name }}" placeholder="e.g. Main Gallery Loop">
+    </div>
+    <div class="field checkbox">
+      <input type="checkbox" id="loop" name="loop" value="1" {{ if or $v.IsNew $v.Program.Loop }}checked{{ end }}>
+      <label for="loop">Repeat forever
+        <span class="hint">Leave this on for an unattended display.</span>
+      </label>
+    </div>
+    <div class="field checkbox">
+      <input type="checkbox" id="operator_visible" name="operator_visible" value="1" {{ if $v.Program.OperatorVisible }}checked{{ end }}>
+      <label for="operator_visible">Offer this program in Simple Mode
+        <span class="hint">Museum staff can switch to it without an administrator password.</span>
+      </label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h2>Items</h2>
+      <span class="hint">Leave a row blank to skip it. Duration applies to images only.</span>
+    </div>
+
+    {{ $items := $v.Program.Items }}
+    {{ range $i, $item := $items }}
+    <div class="item-row">
+      <span class="position">{{ add $i 1 }}</span>
+      <span class="wide">
+        <label class="hint" for="item-{{ $i }}">Media</label>
+        <select id="item-{{ $i }}" name="item_media">
+          <option value="">— none —</option>
+          {{ range $v.Assets }}
+          <option value="{{ .Kind }}:{{ .ID }}" {{ if eq .ID $item.MediaID }}selected{{ end }}>
+            {{ .Name }} ({{ kindLabel .Kind }})
+          </option>
+          {{ end }}
+        </select>
+      </span>
+      <span class="wide">
+        <label class="hint" for="dur-{{ $i }}">Seconds</label>
+        <input type="number" id="dur-{{ $i }}" name="item_duration" min="1" max="3600"
+               value="{{ if $item.DurationSeconds }}{{ $item.DurationSeconds }}{{ end }}" placeholder="10">
+      </span>
+      <span class="wide">
+        <label class="hint" for="label-{{ $i }}">Label</label>
+        <input type="text" name="item_label" id="label-{{ $i }}" value="{{ $item.Label }}" maxlength="120" placeholder="optional">
+      </span>
+      <span></span>
+    </div>
+    {{ end }}
+
+    {{/* Three spare rows so items can be added without any JavaScript. */}}
+    {{ range $n := (spare 3) }}
+    <div class="item-row">
+      <span class="position">{{ add (len $items) (add $n 1) }}</span>
+      <span class="wide">
+        <label class="hint" for="new-{{ $n }}">Media</label>
+        <select id="new-{{ $n }}" name="item_media">
+          <option value="">— none —</option>
+          {{ range $v.Assets }}<option value="{{ .Kind }}:{{ .ID }}">{{ .Name }} ({{ kindLabel .Kind }})</option>{{ end }}
+        </select>
+      </span>
+      <span class="wide">
+        <label class="hint" for="newdur-{{ $n }}">Seconds</label>
+        <input type="number" id="newdur-{{ $n }}" name="item_duration" min="1" max="3600" placeholder="10">
+      </span>
+      <span class="wide">
+        <label class="hint" for="newlabel-{{ $n }}">Label</label>
+        <input type="text" id="newlabel-{{ $n }}" name="item_label" maxlength="120" placeholder="optional">
+      </span>
+      <span></span>
+    </div>
+    {{ end }}
+  </section>
+
+  <div class="actions">
+    <button type="submit" class="primary">Save</button>
+    <button type="submit" name="activate" value="1">Save and put on display</button>
+    <a class="button quiet" href="/admin/programs">Cancel</a>
+  </div>
+</form>
+
+{{ if and (not $v.IsNew) (not $v.IsActive) }}
+<form method="post" action="/admin/programs/{{ $v.Program.ID }}/delete" style="margin-top:1.5rem"
+      data-confirm="Delete the program {{ $v.Program.Name }}? The media files are not deleted.">
+  <button type="submit" class="danger">Delete this program</button>
+</form>
+{{ end }}
+{{ end }}

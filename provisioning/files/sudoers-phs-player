@@ -1,0 +1,6 @@
+# Allow the player service account to perform exactly two privileged actions
+# offered by the Admin UI (P-006), and nothing else.
+#
+# Installed to /etc/sudoers.d/phs-player with mode 0440.
+phs-player ALL=(root) NOPASSWD: /usr/bin/systemctl restart phs-player
+phs-player ALL=(root) NOPASSWD: /usr/bin/systemctl reboot

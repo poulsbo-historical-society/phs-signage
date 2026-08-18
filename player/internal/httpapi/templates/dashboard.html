@@ -1,0 +1,152 @@
+{{ define "content" }}
+{{ $v := .Data }}
+<h1>Overview</h1>
+<p class="lede">What this player is doing, and the controls to change it.</p>
+
+{{ if $v.State.Health.Issues }}
+<div class="message {{ if eq $v.State.Health.Level "error" }}error{{ else }}warn{{ end }}" role="status">
+  <strong>{{ if eq $v.State.Health.Level "error" }}Needs attention{{ else }}Worth noting{{ end }}</strong>
+  <ul class="issues">
+    {{ range $v.State.Health.Issues }}<li>{{ . }}</li>{{ end }}
+  </ul>
+</div>
+{{ end }}
+
+<div class="grid two">
+  <div>
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Now playing</h2>
+        <span class="pill {{ stateClass $v.State.Playback.State }}" data-live="state">{{ stateLabel $v.State.Playback.State }}</span>
+      </div>
+      <div class="now-playing">
+        <div class="detail">
+          <p class="now-title" data-live="title">
+            {{ if $v.State.Playback.MediaName }}{{ $v.State.Playback.MediaName }}{{ else }}Nothing is playing{{ end }}
+          </p>
+          <p class="meta">
+            <span data-live="program">{{ if $v.State.Playback.ProgramName }}{{ $v.State.Playback.ProgramName }}{{ else }}No program selected{{ end }}</span>
+            {{ if gt $v.State.Playback.ItemCount 0 }}
+              · item <span data-live="item-index">{{ add $v.State.Playback.ItemIndex 1 }} of {{ $v.State.Playback.ItemCount }}</span>
+            {{ end }}
+            {{ if $v.State.ActiveRevision }} · revision {{ $v.State.ActiveRevision }}{{ end }}
+          </p>
+          <p class="meta"><span data-live="position">0:00</span></p>
+          <div class="progress"><div data-live="progress"></div></div>
+          {{ if $v.State.Playback.LastError }}
+            <p class="meta" style="color:var(--bad)">Last error: {{ $v.State.Playback.LastError }}</p>
+          {{ end }}
+        </div>
+      </div>
+
+      <div class="actions" style="margin-top:1.25rem">
+        <form class="inline-form" method="post" action="/admin/playback/play"><button type="submit" class="primary">Play</button></form>
+        {{ if eq $v.State.Playback.State "paused" }}
+        <form class="inline-form" method="post" action="/admin/playback/resume"><button type="submit">Resume</button></form>
+        {{ else }}
+        <form class="inline-form" method="post" action="/admin/playback/pause"><button type="submit">Pause</button></form>
+        {{ end }}
+        <form class="inline-form" method="post" action="/admin/playback/restart"><button type="submit">Restart program</button></form>
+        <form class="inline-form" method="post" action="/admin/playback/previous"><button type="submit" class="quiet">Previous</button></form>
+        <form class="inline-form" method="post" action="/admin/playback/next"><button type="submit" class="quiet">Next</button></form>
+        <form class="inline-form" method="post" action="/admin/playback/stop"><button type="submit" class="quiet">Stop</button></form>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Programs</h2>
+        <a class="button" href="/admin/programs">Manage</a>
+      </div>
+      {{ if $v.Programs }}
+      <table>
+        <thead><tr><th>Program</th><th class="numeric">Items</th><th>Simple Mode</th><th></th></tr></thead>
+        <tbody>
+        {{ range $v.Programs }}
+          <tr {{ if and $v.Active (eq .ID $v.Active.Program.ID) }}class="current"{{ end }}>
+            <td><a href="/admin/programs/{{ .ID }}">{{ .Name }}</a></td>
+            <td class="numeric">{{ len .Items }}</td>
+            <td>{{ if .OperatorVisible }}<span class="tag accent">Approved</span>{{ else }}<span class="tag">Hidden</span>{{ end }}</td>
+            <td class="numeric">
+              {{ if and $v.Active (eq .ID $v.Active.Program.ID) }}
+                <span class="tag accent">On the display</span>
+              {{ else }}
+                <form class="inline-form" method="post" action="/admin/programs/{{ .ID }}/activate">
+                  <button type="submit">Put on display</button>
+                </form>
+              {{ end }}
+            </td>
+          </tr>
+        {{ end }}
+        </tbody>
+      </table>
+      {{ else }}
+      <div class="empty">
+        No programs yet. <a href="/admin/programs/new">Create one</a> after adding media.
+      </div>
+      {{ end }}
+    </section>
+  </div>
+
+  <div>
+    <section class="panel">
+      <h2>Player</h2>
+      <dl class="facts">
+        <dt>Status</dt>
+        <dd><span class="pill {{ if eq $v.State.Health.Level "ok" }}ok{{ else if eq $v.State.Health.Level "degraded" }}warn{{ else }}bad{{ end }}">{{ $v.State.Health.Level }}</span></dd>
+        <dt>Service uptime</dt><dd>{{ duration $v.State.Health.ServiceUptimeSeconds }}</dd>
+        <dt>Device uptime</dt><dd>{{ duration $v.State.Health.SystemUptimeSeconds }}</dd>
+        <dt>Engine</dt><dd>{{ $v.Engine }}{{ if not $v.State.Playback.EngineRunning }} (not running){{ end }}</dd>
+        {{ if gt $v.State.Playback.EngineRestarts 0 }}
+        <dt>Engine restarts</dt><dd>{{ $v.State.Playback.EngineRestarts }}</dd>
+        {{ end }}
+        <dt>Version</dt><dd>{{ $v.Build.Version }}</dd>
+        {{ if $v.State.Health.TemperatureCelsius }}
+        <dt>Temperature</dt><dd>{{ celsius $v.State.Health.TemperatureCelsius }}</dd>
+        {{ end }}
+        <dt>Media</dt><dd>{{ $v.State.Health.MediaCount }} file{{ if ne $v.State.Health.MediaCount 1 }}s{{ end }} · {{ bytes $v.State.Health.MediaBytes }}</dd>
+        {{ range $v.State.Health.Disks }}
+        <dt>Disk</dt><dd>{{ bytes .FreeBytes }} free of {{ bytes .TotalBytes }} ({{ percent .UsedPercent }} used)</dd>
+        {{ end }}
+        <dt>Network</dt>
+        <dd>
+          {{ if $v.State.Health.Net.HasAddress }}
+            {{ range $v.State.Health.Net.Interfaces }}{{ if .Addresses }}{{ .Name }}: {{ join .Addresses ", " }}<br>{{ end }}{{ end }}
+          {{ else }}No address assigned{{ end }}
+        </dd>
+        {{ if $v.State.Health.Displays }}
+        <dt>Displays</dt>
+        <dd>{{ range $v.State.Health.Displays }}{{ .Connector }}: {{ .Status }}<br>{{ end }}</dd>
+        {{ end }}
+      </dl>
+      <div class="actions" style="margin-top:1rem">
+        <a class="button" href="/admin/diagnostics">Diagnostics</a>
+        <a class="button" href="/simple">Simple Mode</a>
+      </div>
+    </section>
+
+    {{ if $v.Playlist.Items }}
+    <section class="panel">
+      <h2>Current playlist</h2>
+      <table>
+        <tbody>
+        {{ range $i, $item := $v.Playlist.Items }}
+          <tr {{ if eq $i $v.State.Playback.ItemIndex }}class="current"{{ end }}>
+            <td class="numeric" style="width:2rem;color:var(--ink-faint)">{{ add $i 1 }}</td>
+            <td>
+              <div class="name-cell">
+                {{ if $item.Label }}{{ $item.Label }}{{ else }}{{ $item.MediaName }}{{ end }}
+                {{ if $item.Label }}<small>{{ $item.MediaName }}</small>{{ end }}
+              </div>
+            </td>
+            <td><span class="tag">{{ kindLabel $item.Kind }}</span></td>
+            <td class="numeric">{{ if $item.DisplaySeconds }}{{ $item.DisplaySeconds }}s{{ else }}—{{ end }}</td>
+          </tr>
+        {{ end }}
+        </tbody>
+      </table>
+    </section>
+    {{ end }}
+  </div>
+</div>
+{{ end }}

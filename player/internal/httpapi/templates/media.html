@@ -1,0 +1,70 @@
+{{ define "content" }}
+{{ $v := .Data }}
+<h1>Media</h1>
+<p class="lede">Files stored on this player. Playback always reads from local storage, never from the network.</p>
+
+<section class="panel">
+  <h2>Add media</h2>
+  <form method="post" action="/admin/media/upload" enctype="multipart/form-data">
+    <div class="field">
+      <label for="file">Video or image file
+        <span class="hint">MP4, MOV, MKV, WebM, JPEG, PNG, GIF or WebP · up to {{ bytes $v.MaxUpload }}</span>
+      </label>
+      <input type="file" id="file" name="file" required
+             accept="video/*,image/*">
+    </div>
+    <button type="submit" class="primary">Upload</button>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-header">
+    <h2>Library</h2>
+    <span class="hint">
+      {{ len $v.Rows }} file{{ if ne (len $v.Rows) 1 }}s{{ end }} · {{ bytes $v.TotalBytes }}
+      {{ if $v.Disk }} · {{ bytes $v.Disk.FreeBytes }} free on disk{{ end }}
+    </span>
+  </div>
+
+  {{ if $v.Rows }}
+  <table>
+    <thead>
+      <tr>
+        <th>Name</th><th>Type</th><th class="numeric">Size</th>
+        <th class="numeric">Used by</th><th>Added</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {{ range $v.Rows }}
+      <tr>
+        <td>
+          <div class="name-cell">
+            <a href="/api/v1/media/{{ .Asset.ID }}/content">{{ .Asset.Name }}</a>
+            <small>{{ slice .Asset.SHA256 0 12 }}…</small>
+          </div>
+        </td>
+        <td><span class="tag">{{ kindLabel .Asset.Kind }}</span></td>
+        <td class="numeric">{{ bytes .Asset.Size }}</td>
+        <td class="numeric">
+          {{ if .Uses }}{{ .Uses }} item{{ if ne .Uses 1 }}s{{ end }}{{ else }}<span class="hint">unused</span>{{ end }}
+        </td>
+        <td>{{ localTime .Asset.CreatedAt }}</td>
+        <td class="numeric">
+          {{ if .Uses }}
+            <button type="button" disabled title="Remove this file from every program first">Delete</button>
+          {{ else }}
+            <form class="inline-form" method="post" action="/admin/media/{{ .Asset.ID }}/delete"
+                  data-confirm="Permanently delete {{ .Asset.Name }}?">
+              <button type="submit" class="danger">Delete</button>
+            </form>
+          {{ end }}
+        </td>
+      </tr>
+    {{ end }}
+    </tbody>
+  </table>
+  {{ else }}
+  <div class="empty">No media yet. Upload a video or image to get started.</div>
+  {{ end }}
+</section>
+{{ end }}

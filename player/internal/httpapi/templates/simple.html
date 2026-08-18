@@ -1,0 +1,74 @@
+{{ define "content" }}
+{{ $v := .Data }}
+<h1>{{ .PlayerName }}</h1>
+<p class="lede">What this display is showing right now.</p>
+
+{{ if not $v.Healthy }}
+<div class="message warn" role="alert">
+  This display needs attention. Please tell whoever looks after the signage system.
+</div>
+{{ end }}
+
+<section class="simple-status">
+  <span class="pill {{ stateClass $v.Playback.State }}" data-live="state">{{ stateLabel $v.Playback.State }}</span>
+  <p class="now-title" data-live="title">
+    {{ if $v.Playback.MediaName }}{{ $v.Playback.MediaName }}{{ else }}Nothing is playing{{ end }}
+  </p>
+  <p class="meta">
+    Program: <strong data-live="program">{{ if $v.Playback.ProgramName }}{{ $v.Playback.ProgramName }}{{ else }}No program selected{{ end }}</strong>
+    {{ if gt $v.Playback.ItemCount 0 }}
+      · item <span data-live="item-index">{{ add $v.Playback.ItemIndex 1 }} of {{ $v.Playback.ItemCount }}</span>
+    {{ end }}
+  </p>
+  <div class="progress"><div data-live="progress"></div></div>
+</section>
+
+<h2>Choose what to show</h2>
+{{ if $v.Programs }}
+<div class="simple-choices">
+  {{ range $v.Programs }}
+  <form method="post" action="/simple/program">
+    <input type="hidden" name="program_id" value="{{ .ID }}">
+    <button type="submit" class="choice" {{ if eq .ID $v.Current }}aria-current="true"{{ end }}>
+      <span class="choice-name">
+        {{ .Name }}
+        <small>{{ len .Items }} item{{ if ne (len .Items) 1 }}s{{ end }}{{ if .Loop }} · repeats{{ end }}</small>
+      </span>
+      <span class="tag{{ if eq .ID $v.Current }} accent{{ end }}">
+        {{ if eq .ID $v.Current }}Showing now{{ else }}Show this{{ end }}
+      </span>
+    </button>
+  </form>
+  {{ end }}
+</div>
+{{ else }}
+<div class="empty">
+  No programs have been approved for this screen yet.<br>
+  An administrator can approve them from the Admin interface.
+</div>
+{{ end }}
+
+<h2>Controls</h2>
+<div class="simple-actions">
+  <form method="post" action="/simple/restart">
+    <button type="submit" style="width:100%">Start again from the beginning</button>
+  </form>
+  {{ if eq $v.Playback.State "paused" }}
+  <form method="post" action="/simple/pause">
+    <input type="hidden" name="paused" value="false">
+    <button type="submit" class="primary" style="width:100%">Resume</button>
+  </form>
+  {{ else }}
+  <form method="post" action="/simple/pause">
+    <input type="hidden" name="paused" value="true">
+    <button type="submit" style="width:100%">Pause</button>
+  </form>
+  {{ end }}
+</div>
+
+<p class="help">
+  Something not right? Try “Start again from the beginning” first.
+  If that does not help, an administrator can open the
+  <a href="/admin">Admin interface</a>.
+</p>
+{{ end }}

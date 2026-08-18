@@ -1,0 +1,135 @@
+{{ define "content" }}
+{{ $v := .Data }}
+<h1>Diagnostics</h1>
+<p class="lede">Everything needed to work out why a display is not showing what it should.</p>
+
+<div class="grid two">
+  <div>
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Health</h2>
+        <span class="pill {{ if eq $v.State.Health.Level "ok" }}ok{{ else if eq $v.State.Health.Level "degraded" }}warn{{ else }}bad{{ end }}">{{ $v.State.Health.Level }}</span>
+      </div>
+      {{ if $v.State.Health.Issues }}
+      <ul class="issues">{{ range $v.State.Health.Issues }}<li>{{ . }}</li>{{ end }}</ul>
+      {{ else }}
+      <p class="meta">No problems detected.</p>
+      {{ end }}
+      <dl class="facts" style="margin-top:1rem">
+        <dt>Playback</dt><dd>{{ stateLabel $v.State.Playback.State }}{{ if $v.State.Playback.LastError }} — {{ $v.State.Playback.LastError }}{{ end }}</dd>
+        <dt>Engine</dt><dd>{{ $v.State.Playback.EngineName }}{{ if $v.State.Playback.EngineRunning }} (running){{ else }} (not running){{ end }} · {{ $v.State.Playback.EngineRestarts }} restart(s)</dd>
+        <dt>Service uptime</dt><dd>{{ duration $v.State.Health.ServiceUptimeSeconds }}</dd>
+        <dt>Device uptime</dt><dd>{{ duration $v.State.Health.SystemUptimeSeconds }}</dd>
+        <dt>Temperature</dt><dd>{{ celsius $v.State.Health.TemperatureCelsius }}</dd>
+        <dt>Active revision</dt><dd>{{ if $v.State.ActiveRevision }}{{ $v.State.ActiveRevision }} ({{ $v.State.ActiveSource }}){{ else }}none{{ end }}</dd>
+        <dt>Controller</dt>
+        <dd>
+          {{ if $v.State.Health.ControllerConfigured }}
+            last contact {{ timeAgo $v.State.Health.LastControllerContact }}
+          {{ else }}not configured{{ end }}
+        </dd>
+        <dt>Collected</dt><dd>{{ localTime $v.State.Health.CollectedAt }}</dd>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>Storage</h2>
+      <dl class="facts">
+        {{ range $v.State.Health.Disks }}
+        <dt>{{ .Path }}</dt>
+        <dd>{{ bytes .FreeBytes }} free of {{ bytes .TotalBytes }} · {{ percent .UsedPercent }} used</dd>
+        {{ end }}
+        <dt>Media</dt><dd>{{ $v.State.Health.MediaCount }} file(s) · {{ bytes $v.State.Health.MediaBytes }}</dd>
+        <dt>Programs</dt><dd>{{ $v.State.Health.ProgramCount }}</dd>
+      </dl>
+      <div class="actions" style="margin-top:1rem">
+        <form class="inline-form" method="post" action="/admin/maintenance/verify">
+          <button type="submit">Verify media checksums</button>
+        </form>
+        <form class="inline-form" method="post" action="/admin/maintenance/collect-garbage"
+              data-confirm="Delete stored files that no longer belong to any media record?">
+          <button type="submit">Remove unused files</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Network</h2>
+      <dl class="facts">
+        <dt>Hostname</dt><dd>{{ $v.State.Health.Net.Hostname }}</dd>
+        {{ range $v.State.Health.Net.Interfaces }}
+        <dt>{{ .Name }}</dt>
+        <dd>
+          {{ if .Up }}up{{ else }}down{{ end }}
+          {{ if .Addresses }} · {{ join .Addresses ", " }}{{ end }}
+          {{ if .MAC }}<br><span class="hint">{{ .MAC }}</span>{{ end }}
+        </dd>
+        {{ end }}
+      </dl>
+    </section>
+
+    {{ if $v.State.Health.Displays }}
+    <section class="panel">
+      <h2>Displays</h2>
+      <dl class="facts">
+        {{ range $v.State.Health.Displays }}
+        <dt>{{ .Connector }}</dt><dd>{{ .Status }}{{ if .Mode }} · {{ .Mode }}{{ end }}</dd>
+        {{ end }}
+      </dl>
+    </section>
+    {{ end }}
+  </div>
+
+  <div>
+    <section class="panel">
+      <h2>Software</h2>
+      <dl class="facts">
+        <dt>Version</dt><dd>{{ $v.Build.Version }}</dd>
+        {{ if $v.Build.Commit }}<dt>Commit</dt><dd>{{ $v.Build.Commit }}</dd>{{ end }}
+        {{ if $v.Build.BuildDate }}<dt>Built</dt><dd>{{ localTime $v.Build.BuildDate }}</dd>{{ end }}
+        <dt>Go</dt><dd>{{ $v.Build.GoVersion }}</dd>
+        <dt>Platform</dt><dd>{{ $v.Build.Platform }}</dd>
+        <dt>Player ID</dt><dd>{{ $v.State.PlayerID }}</dd>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>Configuration</h2>
+      <dl class="facts">
+        <dt>Engine</dt><dd>{{ $v.Config.Engine }}</dd>
+        <dt>mpv</dt><dd>{{ $v.Config.MPVPath }}{{ if $v.Config.MPVArgs }}<br><span class="hint">{{ $v.Config.MPVArgs }}</span>{{ end }}</dd>
+        <dt>Auto start</dt><dd>{{ if $v.Config.AutoStart }}yes{{ else }}no{{ end }}</dd>
+        <dt>Image duration</dt><dd>{{ $v.Config.DefaultImageSeconds }}s</dd>
+        <dt>Listen</dt><dd>{{ $v.Config.Listen }}</dd>
+        <dt>Controller</dt><dd>{{ $v.Config.ControllerURL }}</dd>
+        <dt>Admin access</dt><dd>{{ $v.Config.AdminAuth }}</dd>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>Paths</h2>
+      <dl class="facts">
+        {{ range $name, $path := $v.Paths }}
+        <dt>{{ $name }}</dt><dd><code style="font-size:.85em">{{ $path }}</code></dd>
+        {{ end }}
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>System</h2>
+      <p class="meta">These restart software or hardware. Playback stops until it comes back.</p>
+      {{ if $v.Caps.Reason }}<p class="meta" style="color:var(--warn)">{{ $v.Caps.Reason }}</p>{{ end }}
+      <div class="actions">
+        <form class="inline-form" method="post" action="/admin/system/restart-service"
+              data-confirm="Restart the player service? The display goes blank for a few seconds.">
+          <button type="submit" {{ if not $v.Caps.CanRestartService }}disabled{{ end }}>Restart player service</button>
+        </form>
+        <form class="inline-form" method="post" action="/admin/system/reboot"
+              data-confirm="Reboot this device? It will be off for a minute or two.">
+          <button type="submit" class="danger" {{ if not $v.Caps.CanReboot }}disabled{{ end }}>Reboot device</button>
+        </form>
+      </div>
+    </section>
+  </div>
+</div>
+{{ end }}
