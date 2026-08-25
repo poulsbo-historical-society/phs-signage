@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,7 +116,18 @@ func testPlaylist(t *testing.T, loop bool, kinds ...protocol.MediaKind) Playlist
 
 func startOrchestrator(t *testing.T, engine Engine) (*Orchestrator, context.Context) {
 	t.Helper()
-	o := NewOrchestrator(engine, Options{Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))})
+	// Most of these tests drive item ends by hand with no time passing, so the
+	// "ended too fast to have played" detector is switched off here and
+	// exercised on its own in TestPlaylistThatNeverPlaysStopsSpinning.
+	return startOrchestratorWith(t, engine, Options{MinimumItemDuration: -1})
+}
+
+func startOrchestratorWith(t *testing.T, engine Engine, opts Options) (*Orchestrator, context.Context) {
+	t.Helper()
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	}
+	o := NewOrchestrator(engine, opts)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { o.Run(ctx); close(done) }()
@@ -394,6 +406,133 @@ func TestEmptyPlaylistBlanksDisplay(t *testing.T) {
 	}
 }
 
+// A display that cannot render ends every file the moment it is loaded. The
+// player must notice and park the program instead of cycling the playlist
+// several times a second forever, and it must say why.
+func TestPlaylistThatNeverPlaysStopsSpinning(t *testing.T) {
+	engine := newFakeEngine()
+	engine.mu.Lock()
+	engine.status.LastError = "[vo/gpu] Failed initializing any suitable GPU context!"
+	engine.mu.Unlock()
+
+	o, ctx := startOrchestratorWith(t, engine, Options{MinimumItemDuration: time.Hour})
+	pl := testPlaylist(t, true, protocol.KindVideo, protocol.KindVideo)
+	if err := o.SetPlaylist(ctx, pl); err != nil {
+		t.Fatalf("set playlist: %v", err)
+	}
+
+	// Every item reports that it finished the instant it started.
+	for i := 0; i < 4; i++ {
+		engine.push(Event{Kind: EventItemEnded, Reason: "eof"})
+	}
+	waitFor(t, "the player to give up on an unplayable program", func() bool {
+		return o.Status().State == protocol.PlaybackError
+	})
+
+	loadsAtError := len(engine.loaded())
+	time.Sleep(100 * time.Millisecond)
+	if got := len(engine.loaded()); got != loadsAtError {
+		t.Errorf("the player kept loading items after giving up: %d -> %d", loadsAtError, got)
+	}
+	if msg := o.Status().LastError; !strings.Contains(msg, "display") {
+		t.Errorf("LastError = %q, want it to point at the display", msg)
+	}
+}
+
+// fakeClock lets a test step over the retry backoff without waiting for it.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{t: time.Date(2026, 8, 19, 9, 0, 0, 0, time.UTC)}
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func TestRetryBacksOffWhileTheDisplayStaysBroken(t *testing.T) {
+	engine := newFakeEngine()
+	clock := newFakeClock()
+	o, ctx := startOrchestratorWith(t, engine, Options{
+		Now: clock.now, MinimumItemDuration: time.Hour,
+	})
+	o.SetPlaylist(ctx, testPlaylist(t, true, protocol.KindVideo))
+
+	var delays []time.Duration
+	for round := 0; round < 4; round++ {
+		engine.push(Event{Kind: EventItemEnded, Reason: "eof"})
+		waitFor(t, "the player to park the program", func() bool {
+			return o.Status().State == protocol.PlaybackError
+		})
+		delay, err := orchestratorRetryDelay(ctx, o, clock.now())
+		if err != nil {
+			t.Fatalf("read retry delay: %v", err)
+		}
+		delays = append(delays, delay)
+
+		// Let the clock run past the retry so the tick tries again by itself,
+		// which is how a display that gets plugged back in recovers.
+		clock.advance(delay + time.Second)
+		waitFor(t, "the scheduled retry", func() bool {
+			return o.Status().State == protocol.PlaybackPlaying
+		})
+	}
+
+	if delays[0] != allItemsFailedRetry {
+		t.Errorf("first retry waited %v, want %v", delays[0], allItemsFailedRetry)
+	}
+	// Each wait grows until it reaches the cap, then stays there.
+	for i := 1; i < len(delays); i++ {
+		if delays[i] < delays[i-1] {
+			t.Fatalf("retry delays shrank: %v", delays)
+		}
+		if delays[i] > maxFailureRetry {
+			t.Fatalf("retry delay %v exceeded the cap %v (all: %v)", delays[i], maxFailureRetry, delays)
+		}
+	}
+	if delays[len(delays)-1] != maxFailureRetry {
+		t.Errorf("retries never reached the cap: %v", delays)
+	}
+}
+
+// orchestratorRetryDelay reports how long the player has actually decided to
+// wait before trying again. It reads from inside the Run goroutine, which is
+// the only place the scheduling state may be touched.
+func orchestratorRetryDelay(ctx context.Context, o *Orchestrator, now time.Time) (time.Duration, error) {
+	var d time.Duration
+	err := o.do(ctx, "test_retry_delay", func(context.Context) error {
+		d = o.retryAt.Sub(now)
+		return nil
+	})
+	return d, err
+}
+
+func TestItemsThatPlayProperlyResetTheFailureCount(t *testing.T) {
+	engine := newFakeEngine()
+	// Zero means "use the default", so a real threshold is exercised here.
+	o, ctx := startOrchestratorWith(t, engine, Options{MinimumItemDuration: 0})
+	pl := testPlaylist(t, true, protocol.KindVideo, protocol.KindVideo)
+	o.SetPlaylist(ctx, pl)
+
+	// One instant end is a bad file, not a broken display: keep going.
+	engine.push(Event{Kind: EventItemEnded, Reason: "eof"})
+	waitFor(t, "advance past the first item", func() bool { return o.Status().ItemIndex == 1 })
+	if got := o.Status().State; got != protocol.PlaybackPlaying {
+		t.Fatalf("state = %s, want playing after a single fast end", got)
+	}
+}
+
 func TestNullEnginePlaysThroughAPlaylist(t *testing.T) {
 	engine := NewNull(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
 	// Keep the simulated durations short so the test finishes quickly.
@@ -403,7 +542,7 @@ func TestNullEnginePlaysThroughAPlaylist(t *testing.T) {
 	}
 	t.Cleanup(func() { engine.Stop(context.Background()) })
 
-	o, ctx := startOrchestrator(t, engine)
+	o, ctx := startOrchestratorWith(t, engine, Options{MinimumItemDuration: 5 * time.Millisecond})
 	pl := testPlaylist(t, true, protocol.KindVideo, protocol.KindVideo)
 	if err := o.SetPlaylist(ctx, pl); err != nil {
 		t.Fatalf("set playlist: %v", err)

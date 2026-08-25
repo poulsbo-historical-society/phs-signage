@@ -25,8 +25,19 @@ const (
 	// engine's end-of-file notification never arrives.
 	imageOverrunGrace = 10 * time.Second
 	// allItemsFailedRetry is how long to wait before retrying a playlist in
-	// which every item failed to load.
+	// which every item failed.
 	allItemsFailedRetry = 30 * time.Second
+	// maxFailureRetry caps the backoff between those retries. A sign can sit
+	// unplayable over a weekend, and retrying every 30 seconds for two days
+	// fills the journal for no benefit. Two minutes still gets the display
+	// back on its own shortly after someone fixes the cause.
+	maxFailureRetry = 2 * time.Minute
+	// defaultMinimumItemDuration is the shortest time an item can legitimately
+	// be on screen. Anything faster means the engine rejected it rather than
+	// played it — most often because the display is disconnected and there is
+	// no video output to render into. Treating those as normal completions
+	// would spin the whole playlist several times a second forever.
+	defaultMinimumItemDuration = time.Second
 )
 
 // Options configures an Orchestrator.
@@ -34,6 +45,10 @@ type Options struct {
 	Logger *slog.Logger
 	// Now lets tests control time. nil means time.Now.
 	Now func() time.Time
+	// MinimumItemDuration overrides how quickly an item has to end before it
+	// counts as never having played. Zero means the default; negative
+	// disables the check.
+	MinimumItemDuration time.Duration
 }
 
 // Orchestrator walks a playlist across an Engine.
@@ -65,8 +80,18 @@ type Orchestrator struct {
 	// consecutiveFailures counts load failures since the last success, so a
 	// playlist of entirely broken files backs off instead of spinning.
 	consecutiveFailures int
-	retryAt             time.Time
-	changedAt           time.Time
+	// prematureEnds counts items that ended too fast to have played. It is
+	// tracked separately from consecutiveFailures because those items loaded
+	// perfectly well — a successful load says nothing about whether anything
+	// reached the screen.
+	prematureEnds   int
+	minItemDuration time.Duration
+	retryAt         time.Time
+	// retryBackoff grows each time a program is parked as unplayable, so a
+	// sign left broken over a weekend does not retry every 30 seconds for
+	// two days.
+	retryBackoff time.Duration
+	changedAt    time.Time
 	// engineStatus is the last status read from the engine, refreshed once
 	// per tick so that publishing never costs an IPC round trip.
 	engineStatus Status
@@ -93,14 +118,19 @@ func NewOrchestrator(engine Engine, opts Options) *Orchestrator {
 	if now == nil {
 		now = time.Now
 	}
+	minItem := opts.MinimumItemDuration
+	if minItem == 0 {
+		minItem = defaultMinimumItemDuration
+	}
 	o := &Orchestrator{
-		engine:    engine,
-		log:       log.With("component", "playback"),
-		now:       now,
-		cmds:      make(chan command),
-		started:   make(chan struct{}),
-		state:     protocol.PlaybackStopped,
-		changedAt: now(),
+		engine:          engine,
+		log:             log.With("component", "playback"),
+		now:             now,
+		minItemDuration: minItem,
+		cmds:            make(chan command),
+		started:         make(chan struct{}),
+		state:           protocol.PlaybackStopped,
+		changedAt:       now(),
 	}
 	o.publish()
 	return o
@@ -158,7 +188,9 @@ func (o *Orchestrator) SetPlaylist(ctx context.Context, pl Playlist) error {
 		o.playlist = pl
 		o.index = 0
 		o.consecutiveFailures = 0
+		o.prematureEnds = 0
 		o.retryAt = time.Time{}
+		o.retryBackoff = 0
 		o.lastError = ""
 		if pl.Empty() {
 			o.setState(protocol.PlaybackStopped)
@@ -181,7 +213,9 @@ func (o *Orchestrator) Play(ctx context.Context) error {
 			return nil
 		}
 		o.consecutiveFailures = 0
+		o.prematureEnds = 0
 		o.retryAt = time.Time{}
+		o.retryBackoff = 0
 		return o.loadCurrent(ctx)
 	})
 }
@@ -203,7 +237,9 @@ func (o *Orchestrator) Restart(ctx context.Context) error {
 		}
 		o.index = 0
 		o.consecutiveFailures = 0
+		o.prematureEnds = 0
 		o.retryAt = time.Time{}
+		o.retryBackoff = 0
 		return o.loadCurrent(ctx)
 	})
 }
@@ -342,14 +378,35 @@ func (o *Orchestrator) handleLoadFailure(ctx context.Context, item Item, cause e
 	o.log.Error("failed to load item", "media", item.MediaName, "path", item.Path, "error", cause)
 
 	if o.consecutiveFailures >= len(o.playlist.Items) {
-		o.setState(protocol.PlaybackError)
-		o.retryAt = o.now().Add(allItemsFailedRetry)
-		o.log.Error("every item in the program failed to load; will retry",
-			"program", o.playlist.ProgramName, "retry_in", allItemsFailedRetry)
+		o.giveUpForNow("every item in the program failed to load")
 		return fmt.Errorf("no playable items in program %q: %w", o.playlist.ProgramName, cause)
 	}
 	o.index = o.nextIndex(1)
 	return o.loadCurrent(ctx)
+}
+
+// giveUpForNow parks a program that cannot play, so a broken display or a
+// corrupt library backs off instead of burning the CPU. The tick retries once
+// allItemsFailedRetry has passed, which is also how the player recovers by
+// itself when someone plugs the screen back in.
+func (o *Orchestrator) giveUpForNow(reason string) {
+	if o.retryBackoff <= 0 {
+		o.retryBackoff = allItemsFailedRetry
+	}
+	o.setState(protocol.PlaybackError)
+	o.retryAt = o.now().Add(o.retryBackoff)
+	detail := o.engineStatus.LastError
+	if detail != "" {
+		o.lastError = reason + ": " + detail
+	} else {
+		o.lastError = reason
+	}
+	o.log.Error(reason+"; will retry",
+		"program", o.playlist.ProgramName, "retry_in", o.retryBackoff, "engine_error", detail)
+
+	if o.retryBackoff *= 2; o.retryBackoff > maxFailureRetry {
+		o.retryBackoff = maxFailureRetry
+	}
 }
 
 // advance moves by delta items, honouring the loop flag.
@@ -391,6 +448,22 @@ func (o *Orchestrator) handleEngineEvent(ctx context.Context, ev Event) {
 			o.log.Warn("item ended with an error", "index", o.index, "reason", ev.Reason, "error", ev.Err)
 			o.lastError = ev.Err.Error()
 		}
+		// An item that ends the instant it starts did not play. One or two can
+		// be a bad file; a whole playlist of them means the engine cannot
+		// render at all.
+		if o.now().Sub(o.itemStarted) < o.minItemDuration {
+			o.prematureEnds++
+			o.log.Warn("item ended immediately without playing",
+				"index", o.index, "media", o.playlist.Items[o.index].MediaName,
+				"reason", ev.Reason, "consecutive", o.prematureEnds)
+			if o.prematureEnds >= len(o.playlist.Items) {
+				o.giveUpForNow("every item ended immediately without playing, so the display is probably not usable")
+				return
+			}
+		} else {
+			o.prematureEnds = 0
+			o.retryBackoff = 0
+		}
 		if err := o.advance(ctx, 1); err != nil {
 			o.log.Error("failed to advance to the next item", "error", err)
 		}
@@ -431,6 +504,7 @@ func (o *Orchestrator) tick(ctx context.Context) {
 	if !o.retryAt.IsZero() && o.now().After(o.retryAt) {
 		o.retryAt = time.Time{}
 		o.consecutiveFailures = 0
+		o.prematureEnds = 0
 		o.log.Info("retrying program after all items failed", "program", o.playlist.ProgramName)
 		if err := o.loadCurrent(ctx); err != nil {
 			o.log.Warn("program retry failed", "error", err)
