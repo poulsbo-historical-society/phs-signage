@@ -81,14 +81,26 @@ sudo systemctl restart phs-player
 ```bash
 sudo systemctl status phs-player
 sudo journalctl -u phs-player -f
-sudo journalctl -u phs-player -b        # since this boot
+sudo journalctl -u phs-player -b               # since this boot
+sudo journalctl -u phs-player | grep "mpv:"    # mpv's own diagnostics
 curl -s localhost:8080/api/v1/health | less
 ```
 
-**Nothing on the screen.** Check the Diagnostics page (or
-`/api/v1/status`). If the engine is not running, mpv is failing to start;
-check the journal for its error. If `Displays` shows the connector as
-`disconnected`, it is a cable or a monitor that is off, not the software.
+**Nothing on the screen.** Check the Diagnostics page (or `/api/v1/status`).
+The player distinguishes three cases for you:
+
+- *"no display is connected to any video output"* plus every connector
+  showing `disconnected` — a cable, an input selection, or a monitor that is
+  off. Not a software problem.
+- *"every item ended immediately without playing"* — the files loaded but
+  nothing rendered. Almost always the same cause as above; mpv logs
+  `No primary DRM device could be picked!` in the journal when there is no
+  connected connector to render into. The player parks the program and
+  retries on a backoff (30s, then 60s, up to 2 minutes), so it recovers by
+  itself once a screen is plugged in. To skip the wait, press **Restart
+  program** in Simple Mode.
+- *the engine is not running* — mpv is failing to start at all. Its own
+  output is in the journal, prefixed `mpv:`.
 
 **The player is running but the display is black between items.** That is the
 transition gap. It should be well under a second; if it is not, the SD card is
@@ -99,7 +111,7 @@ card or smaller files.
 DRM output. `provisioning/install.sh` writes this by default:
 
 ```json
-"mpv_args": ["--vo=gpu", "--gpu-context=drm", "--hwdec=auto-safe"]
+"mpv_args": ["--vo=gpu", "--gpu-context=drm", "--hwdec=auto-safe", "--profile=fast", "--video-sync=display-resample"]
 ```
 
 Try mpv by hand as the service user to see the real error:
@@ -107,6 +119,21 @@ Try mpv by hand as the service user to see the real error:
 ```bash
 sudo -u phs-player mpv --vo=gpu --gpu-context=drm /var/lib/phs-player/media/<ab>/<digest>
 ```
+
+**Video plays but motion is juddery or uneven.** This is a presentation
+problem, not a decoding one, and it shows up on standard-definition sources
+long before high-definition ones. Confirm by playing the file by hand with
+`--msg-level=all=info --terminal=yes`: if mpv prints *Audio/Video
+desynchronisation detected* while the resolution is modest, the decoder is
+keeping up and the frames are simply not being presented on the display's
+clock. `--profile=fast --video-sync=display-resample` is in the default
+`mpv_args` for exactly this reason; if judder appears on a player that predates
+those defaults, add them to `playback.mpv_args` and restart the service.
+
+Note that `--hwdec=auto-safe` does nothing on current Pi hardware — mpv walks
+its whitelist, fails to load CUDA and Vulkan, and decodes in software. That is
+harmless for anything up to 1080p, but the failed probes do appear in the
+journal and should not be mistaken for the cause.
 
 **A program will not activate.** The Programs page lists the exact reason
 under the program name — usually a media file that has gone missing. The

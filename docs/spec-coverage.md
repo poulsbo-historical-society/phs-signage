@@ -64,13 +64,17 @@ Additionally, and beyond the spec: state-changing requests are rejected
 cross-site via `Origin`/`Sec-Fetch-Site`, which closes off drive-by CSRF from
 a staff member's browser without needing sessions.
 
+The Admin UI's privileged operations were confirmed on hardware: rebooting the
+device through `POST /api/v1/system/reboot` worked through the narrow sudoers
+rule provisioning installs, and nothing else was granted.
+
 ## 11 — Milestones
 
 | Milestone | Status |
 |---|---|
-| M1 Standalone Player | **Complete.** Boots unattended, plays a looping local program, recovers after reboot and process failure, exposes both interfaces. |
+| M1 Standalone Player | **Complete and verified on hardware** (Pi 4B, Raspberry Pi OS / Debian 13, player `almo`). Boots unattended, resumes its program after a reboot in ~12s, recovers from `kill -9` of both the service and mpv, exposes both interfaces, and drives a real HDMI display. |
 | M2 Reliable Media Management | **Substantially complete.** Upload/import, programs, atomic staging and activation, diagnostics and safe failure are all implemented. Remaining M2 work is whatever emerges from real museum content. |
-| M3 Reproducible Appliance | **Complete for the documented path.** One command from stock Pi OS; configuration is version controlled. Awaiting confirmation on real hardware. |
+| M3 Reproducible Appliance | **Complete and verified.** One command provisioned a stock Raspberry Pi OS Lite 64-bit install end to end, including mpv, the service account, the unit and log rotation. |
 | M4 Controller Protocol | Schemas defined and versioned; reconciliation against a mock controller is not built. |
 | M5 Central Controller | Not started. |
 
@@ -78,19 +82,25 @@ a staff member's browser without needing sessions.
 
 | # | Condition | Status |
 |---|---|---|
-| 1 | Reaches playback automatically after power-on | Implemented; verified by service restart, pending a power-cycle on hardware |
+| 1 | Reaches playback automatically after power-on | **Verified on hardware** — rebooted via the Admin UI, back and playing revision 1 unattended in ~12s |
 | 2 | LAN/controller loss does not stop playback | Done — no network dependency in the playback path |
-| 3 | Unexpected termination is recovered | Done — systemd for the service, internal supervision for mpv |
+| 3 | Unexpected termination is recovered | **Verified on hardware** — `kill -9` of the service (systemd restarted it, program resumed) and of mpv (internal supervisor restarted it in 2s) |
 | 4 | A failed deployment cannot corrupt the active program | Done — tested |
 | 5 | Both interfaces remain available locally | Done — HTTP is independent of playback health |
-| 6 | Reproducible from stock Pi OS plus this repository | Done for the documented path |
+| 6 | Reproducible from stock Pi OS plus this repository | **Verified on hardware** — provisioned from stock Raspberry Pi OS Lite 64-bit with one command |
 
 ## Known limits
 
-- **Not yet run on real hardware.** Everything above was developed and tested
-  on a workstation, with mpv abstracted behind an interface. HDMI output,
-  audio, DRM/KMS arguments, boot behaviour and the systemd unit need one
-  session on an actual Pi to confirm.
+- **Video output is verified; presentation tuning is empirical.** Frames reach
+  an HDMI screen on a Pi 4B with `--vo=gpu --gpu-context=drm`, confirmed with a
+  monitor attached. Two findings from that session are now baked into the
+  default `mpv_args`. First, `--hwdec=auto-safe` is a no-op on this hardware:
+  mpv walks its whitelist, fails to load CUDA and Vulkan, and decodes in
+  software, which is ample up to 1080p. Second, without
+  `--profile=fast --video-sync=display-resample`, standard-definition sources
+  drift audibly out of sync and judder even though the decoder is nowhere near
+  saturated. Whether those settings hold across every panel the museum uses is
+  still a per-display question rather than a settled one.
 - **A brief gap between items.** Playback order is driven from Go rather than
   from mpv's internal playlist, which is what makes per-item image durations
   and broken-file skipping possible. The cost is a short transition.

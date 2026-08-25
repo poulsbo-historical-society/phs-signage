@@ -4,11 +4,16 @@ Raspberry Pi–based video and slideshow players for a small museum, with an
 optional central controller. See [`SPEC.md`](SPEC.md) for the full
 specification.
 
-**Current status: Milestone M1 (Standalone Player) is implemented.** A
-provisioned Pi boots unattended, plays a looping local program, recovers from
-reboots and process failure, and serves both a full Admin interface and a
-restricted Simple Mode interface. The controller (M4/M5) is not built yet, but
-the protocol types and the player-side boundaries it needs are in place.
+**Current status: Milestone M1 (Standalone Player) is implemented and running
+on hardware.** A provisioned Pi boots unattended, resumes its program after a
+reboot, recovers from process failure, and serves both a full Admin interface
+and a restricted Simple Mode interface. The controller (M4/M5) is not built
+yet, but the protocol types and the player-side boundaries it needs are in
+place.
+
+Video output is confirmed on a Pi 4B with a monitor attached. Presentation
+arguments are tuned per panel rather than settled; see
+[docs/spec-coverage.md](docs/spec-coverage.md#known-limits).
 
 ## Repository layout
 

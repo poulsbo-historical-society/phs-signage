@@ -72,12 +72,19 @@ wrong between an operator pressing "next" and an item ending on its own.
 exactly what someone needs, so the web server starts and keeps running even
 when the engine fails.
 
+**mpv's own output goes to the journal.** mpv writes diagnostics to stdout,
+not stderr, and `--no-terminal` suppresses them entirely — so the obvious
+flag combination makes a broken display look like silence. The player instead
+passes `--no-input-terminal`, captures both streams, logs them with an `mpv:`
+prefix, and keeps the last error line where health reporting can quote it.
+
 ## Failure handling
 
 | Failure | Response |
 |---|---|
 | mpv exits or wedges | Supervisor restarts it with exponential backoff; the orchestrator reloads the current item on `EventEngineUp`, preserving a requested pause. |
-| A media file will not play | The item is skipped. If every item fails, the player enters an error state and retries after 30 seconds rather than spinning. |
+| A media file will not play | The item is skipped. If every item fails to load, the player enters an error state and retries rather than spinning. |
+| Every item ends the instant it loads | Treated as "nothing is reaching the screen", not as normal completion — otherwise a disconnected display spins the whole playlist several times a second forever. The program is parked with the engine's own error text, and retried on a backoff of 30s, 60s, then every 2 minutes, so it recovers unattended once the display comes back. |
 | A video stalls | No position change for 30 seconds reloads the item. |
 | An image outlives its duration | Advanced by the orchestrator after a 10-second grace period, in case the engine's end-of-file notification is lost. |
 | Activation fails validation | Nothing is written; the previous revision keeps playing. |
