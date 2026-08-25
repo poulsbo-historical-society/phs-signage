@@ -1,13 +1,16 @@
 package playback
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -131,9 +134,24 @@ func (m *MPV) launch(ctx context.Context) error {
 	// Own process group: signalling the group guarantees we never leave an
 	// orphaned mpv holding the display.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// mpv writes its diagnostics to stdout, not stderr, so both have to be
+	// captured or the useful half is lost. One pipe for both also keeps the
+	// messages in the order mpv emitted them.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("capture mpv output: %w", err)
+	}
+	cmd.Stdout = pw
+	cmd.Stderr = pw
 	if err := cmd.Start(); err != nil {
+		pr.Close()
+		pw.Close()
 		return fmt.Errorf("start mpv: %w", err)
 	}
+	// The child holds its own descriptors now; dropping the parent's write end
+	// is what lets the reader see EOF when mpv exits.
+	pw.Close()
+	go m.drainOutput(pr)
 	wait := make(chan error, 1)
 	go func() { wait <- cmd.Wait() }()
 
@@ -151,6 +169,7 @@ func (m *MPV) launch(ctx context.Context) error {
 	m.proc = proc
 	m.running = true
 	m.paused = false
+	m.lastErr = ""
 	m.generation++
 	gen := m.generation
 	m.mu.Unlock()
@@ -171,7 +190,11 @@ func (m *MPV) arguments() []string {
 		"--idle=yes",
 		"--force-window=yes",
 		"--fullscreen",
-		"--no-terminal",
+		// --no-terminal would be the obvious choice here, but it suppresses
+		// every mpv diagnostic as well as terminal input. Disabling only the
+		// input side keeps stderr, which is where the reason a display is not
+		// working actually appears.
+		"--no-input-terminal",
 		"--no-input-default-bindings",
 		"--input-vo-keyboard=no",
 		"--no-osc",
@@ -283,6 +306,64 @@ func (m *MPV) forwardEvents(client *mpvipc.Client, gen uint64) {
 			// loadfile/stop commands, not an item finishing.
 		}
 	}
+}
+
+// drainOutput forwards mpv's own messages to the journal and keeps the most
+// recent error where health reporting can find it. Without this, a display
+// that fails to initialise looks like silence: the service is up, mpv is up,
+// and nothing anywhere says why the screen is black.
+func (m *MPV) drainOutput(r io.ReadCloser) {
+	defer r.Close()
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 8*1024), 128*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		m.log.Warn("mpv: " + line)
+		if !isMPVError(line) {
+			continue
+		}
+		m.mu.Lock()
+		// A failing video output produces a cascade: the real cause comes
+		// first and decoder complaints follow. Quoting the last line would
+		// show an operator the symptom instead of the reason, so an output
+		// error is never overwritten by a lesser one.
+		if isOutputError(line) || !isOutputError(m.lastErr) {
+			m.lastErr = line
+		}
+		m.mu.Unlock()
+	}
+}
+
+// isOutputError reports whether a line is about mpv failing to get a picture
+// onto a screen, which is the class of failure an operator can act on.
+func isOutputError(line string) bool {
+	lower := strings.ToLower(line)
+	for _, marker := range []string{"vo/", "video_out", "--vo", "gpu context", "drm"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// isMPVError picks out the lines worth surfacing to an operator from mpv's
+// generally chatty output.
+func isMPVError(line string) bool {
+	lower := strings.ToLower(line)
+	for _, marker := range []string{"error", "failed", "could not", "can't", "cannot", "no primary"} {
+		if strings.Contains(lower, marker) {
+			// PipeWire moans about a missing client.conf on every start and
+			// it has nothing to do with whether the sign is working.
+			if strings.Contains(line, "pw.conf") {
+				return false
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func (m *MPV) emit(ev Event) {

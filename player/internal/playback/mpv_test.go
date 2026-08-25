@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -339,5 +340,55 @@ func waitForEvent(t *testing.T, engine *MPV, kind EventKind, timeout time.Durati
 		case <-deadline:
 			t.Fatalf("timed out waiting for %s", kind)
 		}
+	}
+}
+
+func TestMPVErrorClassification(t *testing.T) {
+	outputErrors := []string{
+		"[vo/gpu/drm] No primary DRM device could be picked!",
+		"[vo/gpu] Failed initializing any suitable GPU context!",
+		"Error opening/initializing the selected video_out (--vo) device.",
+	}
+	for _, line := range outputErrors {
+		if !isMPVError(line) {
+			t.Errorf("%q was not recognised as an error", line)
+		}
+		if !isOutputError(line) {
+			t.Errorf("%q was not recognised as a video-output error", line)
+		}
+	}
+
+	// Cascading decoder noise is an error, but not the reason.
+	cascade := "[lavf] ...treating it as fatal error."
+	if !isMPVError(cascade) || isOutputError(cascade) {
+		t.Errorf("%q classified wrongly", cascade)
+	}
+
+	// PipeWire complains on every start and has nothing to do with the sign.
+	noise := "[E][22:02:42] pw.conf | can't load config client.conf: No such file or directory"
+	if isMPVError(noise) {
+		t.Errorf("PipeWire noise %q should be ignored", noise)
+	}
+	if isMPVError("Playing: /var/lib/phs-player/media/ab/abcdef") {
+		t.Error("an ordinary progress line was treated as an error")
+	}
+}
+
+func TestMPVKeepsTheRootCauseNotTheCascade(t *testing.T) {
+	h := startFakeEngine(t, "ok")
+	if err := h.engine.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer h.engine.Stop(context.Background())
+
+	// Feed the sequence a disconnected display actually produces.
+	h.engine.drainOutput(io.NopCloser(strings.NewReader(
+		"[vo/gpu/drm] No primary DRM device could be picked!\n" +
+			"Error opening/initializing the selected video_out (--vo) device.\n" +
+			"[lavf] ...treating it as fatal error.\n")))
+
+	got := h.engine.Status(context.Background()).LastError
+	if !strings.Contains(got, "video_out") && !strings.Contains(got, "DRM") {
+		t.Fatalf("LastError = %q, want the video-output cause rather than the cascade", got)
 	}
 }
