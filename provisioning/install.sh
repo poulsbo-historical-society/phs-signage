@@ -205,7 +205,7 @@ else
   "playback": {
     "engine": "mpv",
     "mpv_path": "/usr/bin/mpv",
-    "mpv_args": ["--vo=gpu", "--gpu-context=drm", "--hwdec=auto-safe"],
+    "mpv_args": ["--vo=gpu", "--gpu-context=drm", "--hwdec=auto-safe", "--profile=fast", "--video-sync=display-resample"],
     "auto_start": true,
     "default_image_duration_seconds": 10,
     "restart_backoff_seconds": 2

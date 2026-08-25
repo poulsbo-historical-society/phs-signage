@@ -67,7 +67,10 @@ type PlaybackConfig struct {
 	MPVPath string `json:"mpv_path"`
 	// MPVArgs are appended to the arguments the player computes itself. On a
 	// Pi running without a desktop this is typically
-	// ["--vo=gpu", "--gpu-context=drm"].
+	// ["--vo=gpu", "--gpu-context=drm", "--profile=fast",
+	// "--video-sync=display-resample"]: the first two get a picture onto a
+	// screen with no X server, and the last two keep presentation on the
+	// display clock, without which SD sources judder audibly out of sync.
 	MPVArgs []string `json:"mpv_args"`
 	// AutoStart resumes the active program as soon as the service starts
 	// (P-001). Disable only for debugging.

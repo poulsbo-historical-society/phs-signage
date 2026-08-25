@@ -26,7 +26,10 @@ type MPVOptions struct {
 	// SocketPath is where mpv is told to create its JSON IPC socket.
 	SocketPath string
 	// ExtraArgs are appended to the arguments the engine computes. A Pi
-	// without a desktop typically needs --vo=gpu --gpu-context=drm.
+	// without a desktop typically needs --vo=gpu --gpu-context=drm, plus
+	// --profile=fast --video-sync=display-resample to hold the display
+	// clock. See docs/operations.md for why presentation is tuned by
+	// configuration rather than here: the right values depend on the panel.
 	ExtraArgs []string
 	// RestartBackoff is the initial delay before restarting a dead mpv; it
 	// doubles up to maxRestartBackoff.
