@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,6 +163,41 @@ func TestAssessFlagsFullDiskAndDeadEngine(t *testing.T) {
 	if level, _ := assess(ok, protocol.PlaybackStatus{State: protocol.PlaybackPlaying, ItemCount: 1, EngineRunning: false}); level != protocol.HealthError {
 		t.Error("a dead engine with a loaded program should be an error")
 	}
+}
+
+func TestAssessFlagsDisconnectedDisplay(t *testing.T) {
+	// The single most common real-world fault, and the one an operator can
+	// actually fix, so it has to be stated in those words.
+	h := protocol.Health{
+		Net: protocol.NetworkState{HasAddress: true},
+		Displays: []protocol.DisplayStatus{
+			{Connector: "HDMI-A-1", Status: "disconnected"},
+			{Connector: "Writeback-1", Status: "unknown"},
+		},
+	}
+	level, issues := assess(h, protocol.PlaybackStatus{State: protocol.PlaybackError, ItemCount: 1, EngineRunning: true})
+	if level != protocol.HealthError {
+		t.Fatalf("level = %s, want error", level)
+	}
+	if !containsSubstring(issues, "no display is connected") {
+		t.Fatalf("issues = %v, want one naming the disconnected display", issues)
+	}
+
+	// With a screen attached the same check must stay quiet.
+	h.Displays[0].Status = "connected"
+	_, issues = assess(h, protocol.PlaybackStatus{State: protocol.PlaybackPlaying, ItemCount: 1, EngineRunning: true})
+	if containsSubstring(issues, "no display is connected") {
+		t.Fatalf("issues = %v, want nothing about displays", issues)
+	}
+}
+
+func containsSubstring(items []string, want string) bool {
+	for _, item := range items {
+		if strings.Contains(item, want) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestAssessFlagsSimulatedEngine(t *testing.T) {

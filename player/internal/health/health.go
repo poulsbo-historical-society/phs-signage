@@ -114,6 +114,16 @@ func assess(h protocol.Health, playback protocol.PlaybackStatus) (protocol.Healt
 	if playback.ItemCount > 0 && !playback.EngineRunning {
 		raise(protocol.HealthError, "the playback engine is not running")
 	}
+	// Correlate a playback failure with the connector state, because "no
+	// display is connected" is a far more actionable sentence for a museum
+	// volunteer than anything mpv says about DRM primary nodes.
+	if len(h.Displays) > 0 && !anyDisplayConnected(h.Displays) {
+		level := protocol.HealthDegraded
+		if playback.State == protocol.PlaybackError {
+			level = protocol.HealthError
+		}
+		raise(level, "no display is connected to any video output")
+	}
 	if playback.EngineName == "null" {
 		raise(protocol.HealthDegraded, "the simulated playback engine is in use; nothing is being shown on a display")
 	}
@@ -139,6 +149,18 @@ func assess(h protocol.Health, playback protocol.PlaybackStatus) (protocol.Healt
 		raise(protocol.HealthDegraded, "no network address is assigned")
 	}
 	return level, issues
+}
+
+// anyDisplayConnected reports whether at least one connector has a screen on
+// it. Writeback and similar virtual connectors report "unknown" and are not
+// evidence either way.
+func anyDisplayConnected(displays []protocol.DisplayStatus) bool {
+	for _, d := range displays {
+		if d.Status == "connected" {
+			return true
+		}
+	}
+	return false
 }
 
 func diskUsage(path string) (protocol.DiskUsage, error) {
