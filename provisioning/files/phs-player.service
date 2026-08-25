@@ -5,6 +5,10 @@ Documentation=https://github.com/phs/phs-signage
 # deliberately not ordered after network-online.target.
 After=local-fs.target systemd-tmpfiles-setup.service
 Wants=local-fs.target
+# Never stop trying to restart. The default rate limit gives up after five
+# rapid failures, which for an unattended sign means a dark screen until
+# someone visits it (P-009). This directive belongs in [Unit], not [Service].
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -17,10 +21,9 @@ ExecStart=/usr/local/bin/phs-player -config /etc/phs-player/config.json
 Environment=HOME=/var/lib/phs-player
 Environment=XDG_RUNTIME_DIR=/run/phs-player
 
-# P-009: always come back, no matter how the process died, and never give up.
+# P-009: always come back, no matter how the process died.
 Restart=always
 RestartSec=3s
-StartLimitIntervalSec=0
 
 # Give mpv time to release the display on a clean stop, then take it down.
 KillMode=mixed
