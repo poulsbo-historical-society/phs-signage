@@ -126,8 +126,10 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 			if err != nil {
 				o.log.Warn("playback command failed", "command", cmd.name, "error", err)
 			}
-			cmd.reply <- err
+			// Publish before replying, so a caller that awaits a command and
+			// then reads Status cannot observe the state from before it.
 			o.publish()
+			cmd.reply <- err
 
 		case ev, ok := <-events:
 			if !ok {
